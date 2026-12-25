@@ -15,6 +15,7 @@ import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -26,6 +27,8 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.widget.*
 import java.io.File
 import java.io.FileOutputStream
@@ -46,24 +49,21 @@ class MainActivity : Activity() {
     private lateinit var homeView: LinearLayout
     private lateinit var drawerView: LinearLayout
 
-    // Custom Status Bar / Music Pill (One UI 9.0 Style)
+    // Top Dynamic Music Pill (pengganti Status Bar bawaan)
     private lateinit var statusBarRow: LinearLayout
-    private lateinit var musicPill: LinearLayout
-    private lateinit var musicPillDot: View
-    private lateinit var musicPillText: TextView
+    private lateinit var pillTimeText: TextView
+    private lateinit var pillTrackText: TextView
+    private lateinit var pillBatText: TextView
 
     // Home Widgets
     private lateinit var dotClockView: DotMatrixClockView
-    private lateinit var accentDot: View
     private lateinit var widgetsRow: LinearLayout
-    private lateinit var dateDayText: TextView
-    private lateinit var dateFullText: TextView
+    private lateinit var calHeaderText: TextView
+    private lateinit var calGridText: TextView
     private lateinit var batteryPctText: TextView
     private lateinit var dotBatteryBar: DotMatrixBatteryBarView
     private lateinit var musicCard: LinearLayout
     private lateinit var musicCardTitle: TextView
-    private lateinit var sysCard: LinearLayout
-    private lateinit var sysStatusDot: View
     private lateinit var sysStatusDetailText: TextView
     private lateinit var quickRow: LinearLayout
     private lateinit var flashBtn: LinearLayout
@@ -71,6 +71,7 @@ class MainActivity : Activity() {
     private lateinit var soundStatusText: TextView
     private lateinit var dockLayout: LinearLayout
 
+    private lateinit var drawerCountText: TextView
     private lateinit var drawerGrid: GridLayout
     private lateinit var searchBox: EditText
 
@@ -78,6 +79,7 @@ class MainActivity : Activity() {
     private var currentQuery: String = ""
     private var isDrawerOpen = false
     private var isFlashOn = false
+    private var currentBattery = 85
 
     companion object {
         private const val REQ_PICK_WALLPAPER = 1001
@@ -86,31 +88,38 @@ class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private val timeRunnable = object : Runnable {
         override fun run() {
-            val now = Date()
-            dotClockView.setTime(SimpleDateFormat("HH:mm", Locale.getDefault()).format(now))
-            dateDayText.text = SimpleDateFormat("EEEE", Locale.ENGLISH).format(now).uppercase()
-            dateFullText.text = SimpleDateFormat("dd MMM\nyyyy", Locale.ENGLISH).format(now).uppercase()
-            updateSystemStatusWidget()
+            try {
+                val now = Date()
+                val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(now)
+                dotClockView.setTime(timeStr)
+                pillTimeText.text = timeStr
+                updateCalendarWidget(now)
+                updateSystemStatusWidget()
+            } catch (_: Exception) {}
             handler.postDelayed(this, 8000)
         }
     }
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-            if (level >= 0) {
-                batteryPctText.text = "$level%"
-                dotBatteryBar.setLevel(level)
-            }
+            try {
+                val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                if (level >= 0) {
+                    currentBattery = level
+                    batteryPctText.text = "$level%"
+                    pillBatText.text = "$level%"
+                    dotBatteryBar.setLevel(level)
+                }
+            } catch (_: Exception) {}
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        prefs = getSharedPreferences("nothing_v9_prefs", Context.MODE_PRIVATE)
+        prefs = getSharedPreferences("nothing_v10_prefs", Context.MODE_PRIVATE)
 
         frameRoot = FrameLayout(this).apply {
-            setBackgroundColor(Color.TRANSPARENT)
+            setBackgroundColor(Color.BLACK)
         }
 
         wallpaperImage = ImageView(this).apply {
@@ -140,187 +149,215 @@ class MainActivity : Activity() {
         setContentView(frameRoot)
         applyTheme()
         handler.post(timeRunnable)
-        registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+
+        try {
+            val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(batteryReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(batteryReceiver, filter)
+            }
+        } catch (_: Exception) {}
     }
 
-    private fun sDp(px: Int): Int {
-        val dpiScale = prefs.getFloat("dpi_scale", 1.0f)
-        return (px * dpiScale).toInt().coerceAtLeast(1)
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && prefs.getBoolean("hide_native_sb", true)) {
+            hideSystemStatusBar()
+        }
     }
 
-    private fun sSp(sp: Float): Float {
-        val textScale = prefs.getFloat("text_scale", 1.0f)
-        return sp * textScale
+    private fun hideSystemStatusBar() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.insetsController?.let { controller ->
+                controller.hide(WindowInsets.Type.statusBars())
+                controller.systemBarsBehavior =
+                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_FULLSCREEN
+                    or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            )
+        }
     }
+
+    private fun showSystemStatusBar() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.insetsController?.show(WindowInsets.Type.statusBars())
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+        }
+    }
+
+    private fun sSp(sp: Float): Float = sp * prefs.getFloat("text_scale", 1.0f)
 
     private fun sendMediaKey(keyCode: Int) {
-        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
-        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
-        musicCardTitle.text = when (keyCode) {
-            KeyEvent.KEYCODE_MEDIA_NEXT -> "NEXT TRACK • PLAYING"
-            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> "PREV TRACK • PLAYING"
-            else -> "MEDIA TOGGLED"
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+            val label = when (keyCode) {
+                KeyEvent.KEYCODE_MEDIA_NEXT -> "NEXT TRACK • PLAYING"
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> "PREV TRACK • PLAYING"
+                else -> "MEDIA TOGGLED"
+            }
+            musicCardTitle.text = label
+            pillTrackText.text = "NOW PLAYING: $label"
+        } catch (_: Exception) {
+            Toast.makeText(this, "Tidak ada pemutar musik aktif", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun updateCalendarWidget(now: Date) {
+        val cal = Calendar.getInstance().apply { time = now }
+        calHeaderText.text = SimpleDateFormat("EEE\ndd MMM yyyy", Locale.ENGLISH).format(now).uppercase()
+        val maxDay = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+        val today = cal.get(Calendar.DAY_OF_MONTH)
+        val sb = StringBuilder()
+        for (d in 1..maxDay) {
+            if (d == today) sb.append("[$d]") else sb.append(if (d < 10) " $d " else "$d ")
+            if (d % 7 == 0 && d != maxDay) sb.append("\n")
+        }
+        calGridText.text = sb.toString()
     }
 
     private fun buildHomeView() {
         homeView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 86, 48, 48)
+            setPadding(42, 46, 42, 42)
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
 
-        // Custom Status Bar Pill (Ala One UI 9.0 - posisi bisa digeser)
+        // 01. TOP DYNAMIC MUSIC PILL (Pengganti Status Bar Bawaan)
         statusBarRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(30, 18, 30, 18)
+            background = cardBg(46f, "#CC161618", "#343438")
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = 28 }
-        }
-
-        musicPill = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(24, 12, 24, 12)
-            background = cardBg(50f, "#CC18181A", "#3A3A3C")
+            ).apply { bottomMargin = 38 }
             setOnClickListener { sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) }
         }
-        musicPillDot = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(16, 16).apply { rightMargin = 14 }
-        }
-        musicPillText = TextView(this).apply {
-            text = "NOW PLAYING  •  TAP"
+
+        val eqIcon = TextView(this).apply {
+            text = "ılılı"
             setTextColor(Color.WHITE)
-            textSize = 10f
-            typeface = Typeface.MONOSPACE
-            letterSpacing = 0.1f
+            textSize = 13f
+            setPadding(0, 0, 18, 0)
         }
-        musicPill.addView(musicPillDot)
-        musicPill.addView(musicPillText)
-        statusBarRow.addView(musicPill)
+
+        val pillMid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        pillTimeText = TextView(this).apply {
+            text = "21:40"
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+        }
+        pillTrackText = TextView(this).apply {
+            text = "NOW PLAYING: NOTHING SOUNDS"
+            setTextColor(Color.parseColor("#8E8E93"))
+            textSize = 8.5f
+            typeface = Typeface.MONOSPACE
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        pillMid.addView(pillTimeText)
+        pillMid.addView(pillTrackText)
+
+        pillBatText = TextView(this).apply {
+            text = "85%"
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+        }
+
+        statusBarRow.addView(eqIcon)
+        statusBarRow.addView(pillMid)
+        statusBarRow.addView(pillBatText)
         homeView.addView(statusBarRow)
 
-        // Top Bar: Dot-Matrix Clock + Glowing Red Dot + Settings
-        val topBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        // JAM DOT-MATRIX BESAR DI TENGAH (Titik dua merah seperti 24108.jpg)
+        val clockHolder = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            )
+            ).apply { bottomMargin = 38 }
         }
-
-        val clockContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.BOTTOM
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-
         dotClockView = DotMatrixClockView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(510, 140)
+            layoutParams = FrameLayout.LayoutParams(620, 165, Gravity.CENTER)
         }
+        clockHolder.addView(dotClockView)
+        homeView.addView(clockHolder)
 
-        accentDot = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(32, 32).apply {
-                leftMargin = 14
-                bottomMargin = 10
-            }
-        }
-
-        clockContainer.addView(dotClockView)
-        clockContainer.addView(accentDot)
-
-        val settingsBtn = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(116, 116)
-            background = circleBg("#CC1C1C1E", "#3A3A3C")
-            setOnClickListener { showSettingsDialog() }
-        }
-        val settingsIcon = MinimalIconView(this, "settings").apply {
-            layoutParams = FrameLayout.LayoutParams(52, 52, Gravity.CENTER)
-        }
-        settingsBtn.addView(settingsIcon)
-
-        topBar.addView(clockContainer)
-        topBar.addView(settingsBtn)
-        homeView.addView(topBar)
-
-        homeView.addView(Space(this), LinearLayout.LayoutParams(0, 36))
-
-        // Modular Widget Deck (Scrollable agar bisa pasang banyak widget)
+        // SCROLLABLE MODULAR WIDGET DECK
         val widgetScroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             )
         }
-        val widgetDeck = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
+        val widgetDeck = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-        // Row 1: Calendar & Battery
+        // Row 1: Kalender Bulanan + Baterai Dot-Matrix
         widgetsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = 24 }
+            ).apply { bottomMargin = 22 }
         }
 
         val dateCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(36, 32, 32, 32)
-            background = cardBg(48f, "#CC171719", "#343438")
-            layoutParams = LinearLayout.LayoutParams(0, 260, 1f).apply { rightMargin = 12 }
+            setPadding(30, 26, 26, 26)
+            background = cardBg(42f, "#CC151517", "#343438")
+            layoutParams = LinearLayout.LayoutParams(0, 310, 1f).apply { rightMargin = 11 }
         }
-        dateDayText = TextView(this).apply {
-            setTextColor(Color.parseColor("#8E8E93"))
-            textSize = sSp(11f)
-            typeface = Typeface.MONOSPACE
-            letterSpacing = 0.14f
-        }
-        dateFullText = TextView(this).apply {
+        calHeaderText = TextView(this).apply {
             setTextColor(Color.WHITE)
-            textSize = sSp(20f)
+            textSize = sSp(11f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setPadding(0, 12, 0, 0)
+            setPadding(0, 0, 0, 12)
         }
-        dateCard.addView(dateDayText)
-        dateCard.addView(dateFullText)
+        calGridText = TextView(this).apply {
+            setTextColor(Color.parseColor("#AEAEB2"))
+            textSize = sSp(8.5f)
+            typeface = Typeface.MONOSPACE
+            setLineSpacing(4f, 1.1f)
+        }
+        dateCard.addView(calHeaderText)
+        dateCard.addView(calGridText)
 
         val batCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(36, 32, 36, 32)
-            background = cardBg(48f, "#CC171719", "#343438")
-            layoutParams = LinearLayout.LayoutParams(0, 260, 1f).apply { leftMargin = 12 }
-        }
-        val batTitle = TextView(this).apply {
-            text = "BATTERY"
-            setTextColor(Color.parseColor("#8E8E93"))
-            textSize = sSp(11f)
-            typeface = Typeface.MONOSPACE
-            letterSpacing = 0.14f
+            setPadding(30, 26, 30, 26)
+            background = cardBg(42f, "#CC151517", "#343438")
+            layoutParams = LinearLayout.LayoutParams(0, 310, 1f).apply { leftMargin = 11 }
         }
         batteryPctText = TextView(this).apply {
-            text = "--%"
+            text = "85%"
             setTextColor(Color.WHITE)
-            textSize = sSp(26f)
+            textSize = sSp(28f)
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setPadding(0, 6, 0, 20)
+            setPadding(0, 0, 0, 18)
         }
         dotBatteryBar = DotMatrixBatteryBarView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 34
-            )
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 130)
         }
-        batCard.addView(batTitle)
         batCard.addView(batteryPctText)
         batCard.addView(dotBatteryBar)
 
@@ -328,117 +365,62 @@ class MainActivity : Activity() {
         widgetsRow.addView(batCard)
         widgetDeck.addView(widgetsRow)
 
-        // Widget Baru: Music Player Deck (Ala One UI 9.0)
+        // Row 2: Media Deck
         musicCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(40, 28, 40, 28)
-            background = cardBg(46f, "#CC171719", "#343438")
+            setPadding(34, 24, 34, 24)
+            background = cardBg(40f, "#CC151517", "#343438")
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = 24 }
-        }
-        val musicHeader = TextView(this).apply {
-            text = "MEDIA DECK"
-            setTextColor(Color.parseColor("#8E8E93"))
-            textSize = sSp(11f)
-            typeface = Typeface.MONOSPACE
-            letterSpacing = 0.14f
+            ).apply { bottomMargin = 20 }
         }
         musicCardTitle = TextView(this).apply {
-            text = "READY TO PLAY"
+            text = "NOISE IN THE AIR"
             setTextColor(Color.WHITE)
-            textSize = sSp(14f)
+            textSize = sSp(12f)
             typeface = Typeface.MONOSPACE
-            setPadding(0, 10, 0, 20)
+            letterSpacing = 0.08f
+            setPadding(0, 0, 0, 16)
         }
         val musicControls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
         val prevBtn = TextView(this).apply {
-            text = "⏮"
-            setTextColor(Color.WHITE)
-            textSize = 20f
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, 76, 1f)
+            text = "⏮"; setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, 68, 1f)
             setOnClickListener { sendMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS) }
         }
         val playBtn = TextView(this).apply {
-            text = "▶ / ⏸"
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            typeface = Typeface.MONOSPACE
-            gravity = Gravity.CENTER
-            background = cardBg(36f, "#262628", "#48484A")
-            layoutParams = LinearLayout.LayoutParams(0, 76, 1.4f)
+            text = "▶ / ⏸"; setTextColor(Color.BLACK); textSize = 12f
+            typeface = Typeface.MONOSPACE; gravity = Gravity.CENTER
+            background = cardBg(36f, "#FFFFFF", "#FFFFFF")
+            layoutParams = LinearLayout.LayoutParams(0, 68, 1.3f)
             setOnClickListener { sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) }
         }
         val nextBtn = TextView(this).apply {
-            text = "⏭"
-            setTextColor(Color.WHITE)
-            textSize = 20f
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, 76, 1f)
+            text = "⏭"; setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, 68, 1f)
             setOnClickListener { sendMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT) }
         }
-        musicControls.addView(prevBtn)
-        musicControls.addView(playBtn)
-        musicControls.addView(nextBtn)
-        musicCard.addView(musicHeader)
+        musicControls.addView(prevBtn); musicControls.addView(playBtn); musicControls.addView(nextBtn)
         musicCard.addView(musicCardTitle)
         musicCard.addView(musicControls)
         widgetDeck.addView(musicCard)
 
-        // Widget: System Status Card
-        sysCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(40, 28, 40, 28)
-            background = cardBg(46f, "#CC171719", "#343438")
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = 24 }
-        }
-        val sysHeader = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val sysTitle = TextView(this).apply {
-            text = "SYSTEM STATUS"
-            setTextColor(Color.parseColor("#8E8E93"))
-            textSize = sSp(11f)
-            typeface = Typeface.MONOSPACE
-            letterSpacing = 0.14f
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        sysStatusDot = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(16, 16).apply { rightMargin = 10 }
-        }
-        val sysActiveLabel = TextView(this).apply {
-            text = "ACTIVE"
-            setTextColor(Color.parseColor("#AEAEB2"))
-            textSize = sSp(10f)
-            typeface = Typeface.MONOSPACE
-            letterSpacing = 0.12f
-        }
-        sysHeader.addView(sysTitle)
-        sysHeader.addView(sysStatusDot)
-        sysHeader.addView(sysActiveLabel)
-
+        // Baris Status Ringkas
         sysStatusDetailText = TextView(this).apply {
-            text = "WIFI: --  •  SOUND: --"
-            setTextColor(Color.WHITE)
-            textSize = sSp(12f)
+            text = "• WIFI: --   VOL: --   BAT: --%"
+            setTextColor(Color.parseColor("#AEAEB2"))
+            textSize = sSp(9.5f)
             typeface = Typeface.MONOSPACE
-            letterSpacing = 0.1f
-            setPadding(0, 14, 0, 0)
+            gravity = Gravity.CENTER
+            setPadding(0, 4, 0, 20)
         }
-        sysCard.addView(sysHeader)
-        sysCard.addView(sysStatusDetailText)
-        widgetDeck.addView(sysCard)
+        widgetDeck.addView(sysStatusDetailText)
 
-        // Widget: Quick Tools
+        // Row 3: 3 Quick Toggle Bulat (Flash / Sound / Wi-Fi)
         quickRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -448,71 +430,13 @@ class MainActivity : Activity() {
             ).apply { bottomMargin = 20 }
         }
 
-        flashBtn = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            background = circleBg("#CC1C1C1E", "#38383A")
-            layoutParams = LinearLayout.LayoutParams(0, 210, 1f).apply { rightMargin = 12 }
-            setOnClickListener { toggleFlashlight() }
+        flashBtn = makeQuickCircle("flash", "FLASH") { toggleFlashlight() }
+        flashStatusText = flashBtn.getChildAt(1) as TextView
+        val soundBtn = makeQuickCircle("sound", "SOUND") { cycleSoundMode() }
+        soundStatusText = soundBtn.getChildAt(1) as TextView
+        val wifiBtn = makeQuickCircle("wifi", "WIFI") {
+            try { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) } catch (_: Exception) {}
         }
-        val flashIconView = MinimalIconView(this, "flash").apply {
-            layoutParams = LinearLayout.LayoutParams(56, 56)
-        }
-        flashStatusText = TextView(this).apply {
-            text = "FLASH"
-            setTextColor(Color.parseColor("#AEAEB2"))
-            textSize = sSp(10f)
-            typeface = Typeface.MONOSPACE
-            setPadding(0, 12, 0, 0)
-        }
-        flashBtn.addView(flashIconView)
-        flashBtn.addView(flashStatusText)
-
-        val soundBtn = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            background = cardBg(62f, "#CC1C1C1E", "#38383A")
-            layoutParams = LinearLayout.LayoutParams(0, 210, 1f).apply {
-                leftMargin = 12
-                rightMargin = 12
-            }
-            setOnClickListener { cycleSoundMode() }
-        }
-        val soundIcon = MinimalIconView(this, "sound").apply {
-            layoutParams = LinearLayout.LayoutParams(56, 56)
-        }
-        soundStatusText = TextView(this).apply {
-            text = "SOUND"
-            setTextColor(Color.parseColor("#AEAEB2"))
-            textSize = sSp(10f)
-            typeface = Typeface.MONOSPACE
-            setPadding(0, 12, 0, 0)
-        }
-        soundBtn.addView(soundIcon)
-        soundBtn.addView(soundStatusText)
-
-        val wifiBtn = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            background = cardBg(62f, "#CC1C1C1E", "#38383A")
-            layoutParams = LinearLayout.LayoutParams(0, 210, 1f).apply { leftMargin = 12 }
-            setOnClickListener {
-                try { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) } catch (_: Exception) {}
-            }
-        }
-        val wifiIcon = MinimalIconView(this, "wifi").apply {
-            layoutParams = LinearLayout.LayoutParams(56, 56)
-        }
-        val wifiLabel = TextView(this).apply {
-            text = "WIFI"
-            setTextColor(Color.parseColor("#AEAEB2"))
-            textSize = sSp(10f)
-            typeface = Typeface.MONOSPACE
-            setPadding(0, 12, 0, 0)
-        }
-        wifiBtn.addView(wifiIcon)
-        wifiBtn.addView(wifiLabel)
-
         quickRow.addView(flashBtn)
         quickRow.addView(soundBtn)
         quickRow.addView(wifiBtn)
@@ -521,34 +445,45 @@ class MainActivity : Activity() {
         widgetScroll.addView(widgetDeck)
         homeView.addView(widgetScroll)
 
-        // Pill Button: ▲ ALL APPS
+        // Baris Tombol ALL APPS + Tombol Settings kecil
+        val midRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = 8; bottomMargin = 22 }
+        }
         val openDrawerBtn = TextView(this).apply {
             text = "▲  ALL APPS"
             setTextColor(Color.parseColor("#E5E5EA"))
-            textSize = sSp(11f)
+            textSize = sSp(10.5f)
             typeface = Typeface.MONOSPACE
-            letterSpacing = 0.16f
+            letterSpacing = 0.14f
             gravity = Gravity.CENTER
-            setPadding(44, 20, 44, 20)
+            setPadding(42, 18, 42, 18)
             background = cardBg(50f, "#CC1C1C1E", "#3A3A3C")
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                topMargin = 12
-                bottomMargin = 24
-            }
             setOnClickListener { toggleDrawer(true) }
         }
-        homeView.addView(openDrawerBtn)
+        val settingsBtn = TextView(this).apply {
+            text = "⚙"
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            gravity = Gravity.CENTER
+            background = circleBg("#CC1C1C1E", "#3A3A3C")
+            layoutParams = LinearLayout.LayoutParams(68, 68).apply { leftMargin = 16 }
+            setOnClickListener { showSettingsDialog() }
+        }
+        midRow.addView(openDrawerBtn)
+        midRow.addView(settingsBtn)
+        homeView.addView(midRow)
 
-        // Frosted Glass Dock
+        // Dock Bawah (4 Ikon Lingkaran Monokrom)
         dockLayout = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(24, 24, 24, 24)
-            background = cardBg(58f, "#CC1A1A1C", "#3A3A3C")
+            setPadding(20, 22, 20, 22)
+            background = cardBg(56f, "#CC161618", "#343438")
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -557,19 +492,45 @@ class MainActivity : Activity() {
         homeView.addView(dockLayout)
     }
 
-    private fun updateSystemStatusWidget() {
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
-        val isWifiOn = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-
-        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val soundMode = when (am.ringerMode) {
-            AudioManager.RINGER_MODE_SILENT -> "SILENT"
-            AudioManager.RINGER_MODE_VIBRATE -> "VIBRATE"
-            else -> "RING"
+    private fun makeQuickCircle(iconType: String, label: String, onClick: () -> Unit): LinearLayout {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = circleBg("#CC18181A", "#343438")
+            layoutParams = LinearLayout.LayoutParams(0, 195, 1f).apply {
+                leftMargin = 10; rightMargin = 10
+            }
+            setOnClickListener { onClick() }
+            addView(MinimalIconView(this@MainActivity, iconType).apply {
+                layoutParams = LinearLayout.LayoutParams(52, 52)
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = label
+                setTextColor(Color.parseColor("#AEAEB2"))
+                textSize = sSp(9.5f)
+                typeface = Typeface.MONOSPACE
+                setPadding(0, 10, 0, 0)
+            })
         }
+    }
 
-        sysStatusDetailText.text = "WIFI: ${if (isWifiOn) "ON" else "OFF"}  •  SOUND: $soundMode"
+    private fun updateSystemStatusWidget() {
+        val wifiText = try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+            if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) "CONNECTED" else "OFF"
+        } catch (_: Exception) { "--" }
+
+        val soundMode = try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            when (am.ringerMode) {
+                AudioManager.RINGER_MODE_SILENT -> "SILENT"
+                AudioManager.RINGER_MODE_VIBRATE -> "VIBRATE"
+                else -> "RING"
+            }
+        } catch (_: Exception) { "--" }
+
+        sysStatusDetailText.text = "• WIFI: $wifiText   VOL: $soundMode   BAT:$currentBattery%"
         soundStatusText.text = soundMode
     }
 
@@ -580,7 +541,7 @@ class MainActivity : Activity() {
             isFlashOn = !isFlashOn
             camManager.setTorchMode(cameraId, isFlashOn)
             val accentHex = prefs.getString("accent_color", "#D71921") ?: "#D71921"
-            flashBtn.background = if (isFlashOn) circleBg(accentHex, accentHex) else circleBg("#CC1C1C1E", "#38383A")
+            flashBtn.background = if (isFlashOn) circleBg(accentHex, accentHex) else circleBg("#CC18181A", "#343438")
             flashStatusText.setTextColor(if (isFlashOn) Color.WHITE else Color.parseColor("#AEAEB2"))
             flashStatusText.text = if (isFlashOn) "ON" else "FLASH"
         } catch (_: Exception) {
@@ -607,8 +568,8 @@ class MainActivity : Activity() {
         drawerView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-            setBackgroundColor(Color.parseColor("#F2080808"))
-            setPadding(40, 96, 40, 40)
+            setBackgroundColor(Color.parseColor("#F5080808"))
+            setPadding(36, 72, 36, 36)
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -618,33 +579,42 @@ class MainActivity : Activity() {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(16, 0, 16, 24)
+            setPadding(12, 0, 12, 20)
         }
-        val title = TextView(this).apply {
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        titleCol.addView(TextView(this).apply {
             text = "APPLICATIONS"
             setTextColor(Color.WHITE)
             textSize = 18f
             typeface = Typeface.MONOSPACE
             letterSpacing = 0.14f
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        drawerCountText = TextView(this).apply {
+            text = "${allApps.size} APPS"
+            setTextColor(Color.parseColor("#8E8E93"))
+            textSize = 10f
+            typeface = Typeface.MONOSPACE
         }
+        titleCol.addView(drawerCountText)
+
         val closeBtn = TextView(this).apply {
             text = "✕"
             setTextColor(Color.WHITE)
-            textSize = 18f
+            textSize = 16f
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(92, 92)
+            layoutParams = LinearLayout.LayoutParams(82, 82)
             background = circleBg("#1E1E20", "#3A3A3C")
             setOnClickListener { toggleDrawer(false) }
         }
-        header.addView(title)
+        header.addView(titleCol)
         header.addView(closeBtn)
         drawerView.addView(header)
 
         val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-            )
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         drawerGrid = GridLayout(this).apply {
             layoutParams = ViewGroup.LayoutParams(
@@ -659,15 +629,15 @@ class MainActivity : Activity() {
             hint = "SEARCH APPS..."
             setHintTextColor(Color.parseColor("#777777"))
             setTextColor(Color.WHITE)
-            textSize = 14f
+            textSize = 13f
             typeface = Typeface.MONOSPACE
             setSingleLine(true)
-            setPadding(40, 26, 40, 26)
-            background = cardBg(48f, "#18181A", "#3A3A3C")
+            setPadding(36, 22, 36, 22)
+            background = cardBg(48f, "#161618", "#343438")
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = 24 }
+            ).apply { topMargin = 20 }
         }
         searchBox.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable?) {
@@ -692,14 +662,18 @@ class MainActivity : Activity() {
     }
 
     private fun loadApps() {
-        val pm = packageManager
-        val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
+        try {
+            val pm = packageManager
+            val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+            }
+            allApps = pm.queryIntentActivities(mainIntent, 0)
+                .map { AppEntry(it.loadLabel(pm).toString(), it.activityInfo.packageName) }
+                .filter { it.packageName != packageName }
+                .sortedBy { it.label.lowercase() }
+        } catch (_: Exception) {
+            allApps = emptyList()
         }
-        allApps = pm.queryIntentActivities(mainIntent, 0)
-            .map { AppEntry(it.loadLabel(pm).toString(), it.activityInfo.packageName) }
-            .filter { it.packageName != packageName }
-            .sortedBy { it.label.lowercase() }
     }
 
     private fun createNothingIconView(drawable: Drawable?, baseSizePx: Int): View {
@@ -710,7 +684,6 @@ class MainActivity : Activity() {
         val container = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(sizePx, sizePx)
         }
-
         val img = ImageView(this).apply {
             if (drawable != null) setImageDrawable(drawable)
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -724,11 +697,8 @@ class MainActivity : Activity() {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 ).apply { setMargins(pad, pad, pad, pad) }
-
-                val cm = ColorMatrix()
-                cm.setSaturation(0f)
-                val contrast = 1.45f
-                val brightness = 28f
+                val cm = ColorMatrix().apply { setSaturation(0f) }
+                val contrast = 1.45f; val brightness = 28f
                 cm.postConcat(ColorMatrix(floatArrayOf(
                     contrast, 0f, 0f, 0f, brightness,
                     0f, contrast, 0f, 0f, brightness,
@@ -752,7 +722,6 @@ class MainActivity : Activity() {
                 img.colorFilter = null
             }
         }
-
         container.addView(img)
         return container
     }
@@ -760,57 +729,27 @@ class MainActivity : Activity() {
     private fun applyTheme() {
         val accentHex = prefs.getString("accent_color", "#D71921") ?: "#D71921"
         val accentColor = Color.parseColor(accentHex)
-        val wpMode = prefs.getString("wp_mode", "amoled") ?: "amoled"
-        val wpDim = prefs.getInt("wp_dim", 110)
-        val wpMono = prefs.getBoolean("wp_mono", false)
+        val hideNative = prefs.getBoolean("hide_native_sb", true)
+        if (hideNative) hideSystemStatusBar() else showSystemStatusBar()
 
-        // Terapkan Status Bar / Music Pill Position
-        val pillPos = prefs.getString("pill_pos", "center") ?: "center"
-        val showPill = prefs.getBoolean("show_pill", true)
-        statusBarRow.visibility = if (showPill) View.VISIBLE else View.GONE
-        statusBarRow.gravity = when (pillPos) {
-            "left" -> Gravity.START
-            "right" -> Gravity.END
-            else -> Gravity.CENTER_HORIZONTAL
-        }
-
-        // Terapkan Visibilitas Widget Modular
+        statusBarRow.visibility = if (prefs.getBoolean("show_pill", true)) View.VISIBLE else View.GONE
         widgetsRow.visibility = if (prefs.getBoolean("w_cal_bat", true)) View.VISIBLE else View.GONE
         musicCard.visibility = if (prefs.getBoolean("w_music", true)) View.VISIBLE else View.GONE
-        sysCard.visibility = if (prefs.getBoolean("w_status", true)) View.VISIBLE else View.GONE
         quickRow.visibility = if (prefs.getBoolean("w_quick", true)) View.VISIBLE else View.GONE
 
-        // Terapkan Aksen Warna
-        accentDot.background = circleBg(accentHex, accentHex)
-        musicPillDot.background = circleBg(accentHex, accentHex)
-        sysStatusDot.background = circleBg(accentHex, accentHex)
+        dotClockView.setAccentColor(accentColor)
         dotBatteryBar.setAccentColor(accentColor)
 
-        // Wallpaper
+        val wpMode = prefs.getString("wp_mode", "amoled") ?: "amoled"
         val wpFile = File(filesDir, "custom_wallpaper.jpg")
-        when (wpMode) {
-            "gallery" -> {
-                if (wpFile.exists()) {
-                    wallpaperImage.setImageBitmap(BitmapFactory.decodeFile(wpFile.absolutePath))
-                    wallpaperImage.visibility = View.VISIBLE
-                    dimOverlay.setBackgroundColor(Color.argb(wpDim, 0, 0, 0))
-                } else {
-                    wallpaperImage.visibility = View.GONE
-                    dimOverlay.setBackgroundColor(Color.BLACK)
-                }
-            }
-            "system" -> {
-                wallpaperImage.visibility = View.GONE
-                dimOverlay.setBackgroundColor(Color.argb(wpDim, 0, 0, 0))
-            }
-            else -> {
-                wallpaperImage.visibility = View.GONE
-                dimOverlay.setBackgroundColor(Color.BLACK)
-            }
+        if (wpMode == "gallery" && wpFile.exists()) {
+            wallpaperImage.setImageBitmap(BitmapFactory.decodeFile(wpFile.absolutePath))
+            wallpaperImage.visibility = View.VISIBLE
+            dimOverlay.setBackgroundColor(Color.argb(120, 0, 0, 0))
+        } else {
+            wallpaperImage.visibility = View.GONE
+            dimOverlay.setBackgroundColor(Color.BLACK)
         }
-        wallpaperImage.colorFilter = if (wpMono && wallpaperImage.visibility == View.VISIBLE) {
-            ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
-        } else null
 
         updateSystemStatusWidget()
         renderDock()
@@ -820,19 +759,15 @@ class MainActivity : Activity() {
     private fun renderDock() {
         dockLayout.removeAllViews()
         val pm = packageManager
-        val dockApps = allApps.take(4)
-
-        for (app in dockApps) {
+        for (app in allApps.take(4)) {
             val slot = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                setOnClickListener {
-                    pm.getLaunchIntentForPackage(app.packageName)?.let { startActivity(it) }
-                }
+                setOnClickListener { pm.getLaunchIntentForPackage(app.packageName)?.let { startActivity(it) } }
             }
             val drawable = try { pm.getApplicationIcon(app.packageName) } catch (_: Exception) { null }
-            slot.addView(createNothingIconView(drawable, 128))
+            slot.addView(createNothingIconView(drawable, 124))
             dockLayout.addView(slot)
         }
     }
@@ -848,38 +783,31 @@ class MainActivity : Activity() {
         val filtered = if (currentQuery.isEmpty()) allApps else allApps.filter {
             it.label.lowercase().contains(currentQuery)
         }
+        drawerCountText.text = "${filtered.size} APPS"
 
-        val screenWidth = resources.displayMetrics.widthPixels - 80
-        val cellWidth = screenWidth / cols
-
+        val cellWidth = (resources.displayMetrics.widthPixels - 72) / cols
         for (app in filtered) {
             val cell = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
-                setPadding(6, 22, 6, 22)
+                setPadding(6, 20, 6, 20)
                 layoutParams = GridLayout.LayoutParams().apply { width = cellWidth }
-                setOnClickListener {
-                    pm.getLaunchIntentForPackage(app.packageName)?.let { startActivity(it) }
-                }
+                setOnClickListener { pm.getLaunchIntentForPackage(app.packageName)?.let { startActivity(it) } }
             }
-
             val drawable = try { pm.getApplicationIcon(app.packageName) } catch (_: Exception) { null }
-            cell.addView(createNothingIconView(drawable, 120))
-
+            cell.addView(createNothingIconView(drawable, 114))
             if (showLabels) {
-                val labelView = TextView(this).apply {
+                cell.addView(TextView(this).apply {
                     text = app.label.uppercase()
                     setTextColor(Color.parseColor("#E0E0E0"))
-                    textSize = 10f * textScale
+                    textSize = 9.5f * textScale
                     typeface = Typeface.MONOSPACE
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                     gravity = Gravity.CENTER
-                    setPadding(4, 12, 4, 0)
-                }
-                cell.addView(labelView)
+                    setPadding(4, 10, 4, 0)
+                })
             }
-
             drawerGrid.addView(cell)
         }
     }
@@ -902,18 +830,16 @@ class MainActivity : Activity() {
 
     private fun showSettingsDialog() {
         val options = arrayOf(
-            "1. Status Bar & Music Pill (Posisi & ON/OFF)",
-            "2. Modular Widget Deck (Pilih Widget Home)",
+            "1. Status Bar & Music Pill (Hide Native SB / ON-OFF)",
+            "2. Home Screen & Widgets (Kalender / Media / Quick)",
             "3. Tata Letak Grid (4 / 5 / 6 Kolom)",
             "4. Ukuran Ikon (80% / 100% / 120%)",
-            "5. Ukuran Tulisan (Kecil / Sedang / Besar)",
-            "6. DPI Layar Virtual (360 / 411 / 450 dp)",
-            "7. Gaya Ikon & Nama Aplikasi",
-            "8. Wallpaper HD & Warna Aksen"
+            "5. Ukuran Tulisan (0.85x / 1.0x / 1.2x)",
+            "6. Gaya Ikon & Nama Aplikasi",
+            "7. Warna Aksen & Wallpaper HD"
         )
-
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("V9 STUDIO SETTINGS")
+            .setTitle("NOTHING × ONE UI 9.0 • STUDIO")
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> showStatusBarMenu()
@@ -921,84 +847,71 @@ class MainActivity : Activity() {
                     2 -> showGridColsPicker()
                     3 -> showIconScalePicker()
                     4 -> showTextScalePicker()
-                    5 -> showDpiPicker()
-                    6 -> showIconStylePicker()
-                    7 -> showWallpaperMenu()
+                    5 -> showIconStylePicker()
+                    6 -> showWallpaperMenu()
                 }
             }
-            .setNegativeButton("SIMPAN & TUTUP", null)
+            .setNegativeButton("APPLY & CLOSE", null)
             .show()
     }
 
     private fun showStatusBarMenu() {
         val showPill = prefs.getBoolean("show_pill", true)
+        val hideNative = prefs.getBoolean("hide_native_sb", true)
         val items = arrayOf(
-            "Tampilkan Status Music Pill: ${if (showPill) "ON" else "OFF"}",
-            "Posisi: Kiri (Left)",
-            "Posisi: Tengah (Center - One UI 9)",
-            "Posisi: Kanan (Right)"
+            "Music Pill di Atas: ${if (showPill) "ON" else "OFF"}",
+            "Hide Native Status Bar: ${if (hideNative) "ON" else "OFF"}"
         )
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("STATUS BAR & MUSIC PILL")
             .setItems(items) { _, which ->
-                when (which) {
-                    0 -> prefs.edit().putBoolean("show_pill", !showPill).apply()
-                    1 -> prefs.edit().putString("pill_pos", "left").apply()
-                    2 -> prefs.edit().putString("pill_pos", "center").apply()
-                    3 -> prefs.edit().putString("pill_pos", "right").apply()
-                }
+                if (which == 0) prefs.edit().putBoolean("show_pill", !showPill).apply()
+                if (which == 1) prefs.edit().putBoolean("hide_native_sb", !hideNative).apply()
                 applyTheme()
-            }
-            .show()
+            }.show()
     }
 
     private fun showWidgetManagerMenu() {
         val wCal = prefs.getBoolean("w_cal_bat", true)
         val wMusic = prefs.getBoolean("w_music", true)
-        val wStatus = prefs.getBoolean("w_status", true)
         val wQuick = prefs.getBoolean("w_quick", true)
         val items = arrayOf(
-            "Kalender & Baterai Dot-Matrix: ${if (wCal) "ON" else "OFF"}",
-            "Media Deck (Music Player): ${if (wMusic) "ON" else "OFF"}",
-            "System Status Card: ${if (wStatus) "ON" else "OFF"}",
-            "Quick Tools (Flash/Sound/Wi-Fi): ${if (wQuick) "ON" else "OFF"}"
+            "Kalender & Baterai: ${if (wCal) "ON" else "OFF"}",
+            "Media Player: ${if (wMusic) "ON" else "OFF"}",
+            "Quick Tools: ${if (wQuick) "ON" else "OFF"}"
         )
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("MODULAR WIDGET DECK")
+            .setTitle("HOME SCREEN & WIDGETS")
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> prefs.edit().putBoolean("w_cal_bat", !wCal).apply()
                     1 -> prefs.edit().putBoolean("w_music", !wMusic).apply()
-                    2 -> prefs.edit().putBoolean("w_status", !wStatus).apply()
-                    3 -> prefs.edit().putBoolean("w_quick", !wQuick).apply()
+                    2 -> prefs.edit().putBoolean("w_quick", !wQuick).apply()
                 }
                 applyTheme()
-            }
-            .show()
+            }.show()
     }
 
     private fun showGridColsPicker() {
-        val labels = arrayOf("4 Kolom (Standar)", "5 Kolom (Rapat)", "6 Kolom (Padat)")
+        val labels = arrayOf("4 Kolom", "5 Kolom", "6 Kolom")
         val values = intArrayOf(4, 5, 6)
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("TATA LETAK GRID")
             .setItems(labels) { _, which ->
                 prefs.edit().putInt("grid_cols", values[which]).apply()
                 applyTheme()
-            }
-            .show()
+            }.show()
     }
 
     private fun showIconScalePicker() {
-        val labels = arrayOf("Kecil (80%)", "Normal (100%)", "Besar (120%)")
+        val labels = arrayOf("80%", "100%", "120%")
         val values = floatArrayOf(0.8f, 1.0f, 1.2f)
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("UKURAN IKON")
             .setItems(labels) { _, which ->
                 prefs.edit().putFloat("icon_scale", values[which]).apply()
                 applyTheme()
-            }
-            .show()
+            }.show()
     }
 
     private fun showTextScalePicker() {
@@ -1009,33 +922,19 @@ class MainActivity : Activity() {
             .setItems(labels) { _, which ->
                 prefs.edit().putFloat("text_scale", values[which]).apply()
                 applyTheme()
-            }
-            .show()
-    }
-
-    private fun showDpiPicker() {
-        val labels = arrayOf("360 dp (Padat / Besar)", "411 dp (Standar A56)", "450 dp (Lega / Tajam)")
-        val values = floatArrayOf(1.1f, 1.0f, 0.9f)
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("DPI LAYAR VIRTUAL")
-            .setItems(labels) { _, which ->
-                prefs.edit().putFloat("dpi_scale", values[which]).apply()
-                Toast.makeText(this, "DPI virtual diperbarui!", Toast.LENGTH_SHORT).show()
-                applyTheme()
-            }
-            .show()
+            }.show()
     }
 
     private fun showIconStylePicker() {
         val showLabels = prefs.getBoolean("show_labels", true)
         val labels = arrayOf(
-            "Nothing OS (Lingkaran Gelap Monokrom)",
-            "Hitam-Putih Biasa",
-            "Warna Asli Play Store",
-            "Nama Aplikasi di Grid: ${if (showLabels) "ON" else "OFF"}"
+            "Nothing Circle Monochrome",
+            "Hitam-Putih Polos",
+            "Warna Asli",
+            "Nama Aplikasi: ${if (showLabels) "ON" else "OFF"}"
         )
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("GAYA IKON")
+            .setTitle("ICON PACK ENGINE")
             .setItems(labels) { _, which ->
                 when (which) {
                     0 -> prefs.edit().putString("icon_style", "nothing").apply()
@@ -1044,32 +943,20 @@ class MainActivity : Activity() {
                     3 -> prefs.edit().putBoolean("show_labels", !showLabels).apply()
                 }
                 applyTheme()
-            }
-            .show()
+            }.show()
     }
 
     private fun showWallpaperMenu() {
-        val wpMono = prefs.getBoolean("wp_mono", false)
-        val items = arrayOf(
-            "Pilih Foto HD dari Galeri HP",
-            "Gunakan Wallpaper Bawaan / Live Wallpaper",
-            "Layar Hitam Pekat (AMOLED)",
-            "Ganti Warna Aksen",
-            "Efek Hitam-Putih Wallpaper: ${if (wpMono) "ON" else "OFF"}"
-        )
-
+        val items = arrayOf("Pilih Foto dari Galeri", "Layar Hitam Pekat (AMOLED)", "Ganti Warna Aksen")
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("WALLPAPER HD & AKSEN")
+            .setTitle("WALLPAPER & AKSEN")
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> startActivityForResult(Intent(Intent.ACTION_PICK).apply { type = "image/*" }, REQ_PICK_WALLPAPER)
-                    1 -> { prefs.edit().putString("wp_mode", "system").apply(); applyTheme() }
-                    2 -> { prefs.edit().putString("wp_mode", "amoled").apply(); applyTheme() }
-                    3 -> showColorPicker()
-                    4 -> { prefs.edit().putBoolean("wp_mono", !wpMono).apply(); applyTheme() }
+                    1 -> { prefs.edit().putString("wp_mode", "amoled").apply(); applyTheme() }
+                    2 -> showColorPicker()
                 }
-            }
-            .show()
+            }.show()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -1081,14 +968,10 @@ class MainActivity : Activity() {
                     val wpFile = File(filesDir, "custom_wallpaper.jpg")
                     val output = FileOutputStream(wpFile)
                     input?.copyTo(output)
-                    input?.close()
-                    output.close()
+                    input?.close(); output.close()
                     prefs.edit().putString("wp_mode", "gallery").apply()
                     applyTheme()
-                    Toast.makeText(this, "Wallpaper HD dipasang!", Toast.LENGTH_SHORT).show()
-                } catch (_: Exception) {
-                    Toast.makeText(this, "Gagal memuat gambar", Toast.LENGTH_SHORT).show()
-                }
+                } catch (_: Exception) {}
             }
         }
     }
@@ -1097,12 +980,11 @@ class MainActivity : Activity() {
         val names = arrayOf("Merah (Nothing)", "Putih (Minimal)", "Hijau (Neon)", "Biru (One UI)")
         val hexes = arrayOf("#D71921", "#FFFFFF", "#00FF88", "#0088FF")
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("WARNA AKSEN")
+            .setTitle("ACCENT COLOR")
             .setItems(names) { _, which ->
                 prefs.edit().putString("accent_color", hexes[which]).apply()
                 applyTheme()
-            }
-            .show()
+            }.show()
     }
 
     override fun onDestroy() {
@@ -1113,122 +995,11 @@ class MainActivity : Activity() {
 }
 
 class DotMatrixClockView(context: Context) : View(context) {
-    private var timeStr = "21:25"
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.FILL }
+    private var timeStr = "21:40"
+    private var accentColor = Color.parseColor("#D71921")
+    private val whitePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.FILL }
+    private val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentColor; style = Paint.Style.FILL }
     private val glyphs = mapOf(
         '0' to arrayOf("01110", "10001", "10001", "10001", "10001", "10001", "01110"),
         '1' to arrayOf("00100", "01100", "00100", "00100", "00100", "00100", "01110"),
-        '2' to arrayOf("01110", "10001", "00001", "00110", "01000", "10000", "11111"),
-        '3' to arrayOf("11110", "00001", "00001", "01110", "00001", "00001", "11110"),
-        '4' to arrayOf("00010", "00110", "01010", "10010", "11111", "00010", "00010"),
-        '5' to arrayOf("11111", "10000", "11110", "00001", "00001", "10001", "01110"),
-        '6' to arrayOf("01110", "10000", "11110", "10001", "10001", "10001", "01110"),
-        '7' to arrayOf("11111", "00001", "00010", "00100", "01000", "01000", "01000"),
-        '8' to arrayOf("01110", "10001", "10001", "01110", "10001", "10001", "01110"),
-        '9' to arrayOf("01110", "10001", "10001", "01111", "00001", "00010", "01100"),
-        ':' to arrayOf("000", "000", "010", "000", "010", "000", "000")
-    )
-    fun setTime(newTime: String) { if (timeStr != newTime) { timeStr = newTime; invalidate() } }
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val rows = 7
-        val dotSpacing = height / (rows + 0.5f)
-        val radius = dotSpacing * 0.36f
-        var xOffset = radius * 1.5f
-        for (ch in timeStr) {
-            val grid = glyphs[ch] ?: continue
-            val cols = grid[0].length
-            for (r in 0 until rows) {
-                for (c in 0 until cols) {
-                    if (grid[r][c] == '1') {
-                        canvas.drawCircle(xOffset + c * dotSpacing, (r + 0.6f) * dotSpacing, radius, paint)
-                    }
-                }
-            }
-            xOffset += (cols + 1.1f) * dotSpacing
-        }
-    }
-}
-
-class DotMatrixBatteryBarView(context: Context) : View(context) {
-    private var level = 85
-    private var accentColor = Color.parseColor("#D71921")
-    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#2C2C2E") }
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentColor }
-    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#48484A")
-        style = Paint.Style.STROKE
-        strokeWidth = 2f
-    }
-    fun setLevel(newLevel: Int) { level = newLevel.coerceIn(0, 100); invalidate() }
-    fun setAccentColor(color: Int) { accentColor = color; fillPaint.color = color; invalidate() }
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        canvas.drawRoundRect(RectF(2f, 2f, width - 2f, height - 2f), height / 2f, height / 2f, borderPaint)
-        val cols = 16; val rows = 3; val padX = 14f; val padY = 8f
-        val stepX = (width - padX * 2) / cols; val stepY = (height - padY * 2) / rows
-        val radius = minOf(stepX, stepY) * 0.34f
-        val filledCols = (cols * level / 100f).toInt()
-        for (c in 0 until cols) {
-            val p = if (c < filledCols) fillPaint else bgPaint
-            for (r in 0 until rows) {
-                canvas.drawCircle(padX + stepX * (c + 0.5f), padY + stepY * (r + 0.5f), radius, p)
-            }
-        }
-    }
-}
-
-class MinimalIconView(context: Context, private val type: String) : View(context) {
-    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#E5E5EA")
-        style = Paint.Style.STROKE
-        strokeWidth = 4.2f
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-    }
-    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#E5E5EA")
-        style = Paint.Style.FILL
-    }
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val w = width.toFloat(); val h = height.toFloat(); val cx = w / 2f; val cy = h / 2f
-        when (type) {
-            "flash" -> {
-                val path = Path().apply {
-                    moveTo(cx - w * 0.18f, h * 0.16f); lineTo(cx + w * 0.18f, h * 0.16f)
-                    lineTo(cx + w * 0.18f, h * 0.34f); lineTo(cx + w * 0.10f, h * 0.44f)
-                    lineTo(cx + w * 0.10f, h * 0.84f); lineTo(cx - w * 0.10f, h * 0.84f)
-                    lineTo(cx - w * 0.10f, h * 0.44f); lineTo(cx - w * 0.18f, h * 0.34f); close()
-                }
-                canvas.drawPath(path, fillPaint)
-            }
-            "sound" -> {
-                canvas.drawRoundRect(RectF(cx - w * 0.14f, h * 0.22f, cx + w * 0.14f, h * 0.78f), 8f, 8f, strokePaint)
-                canvas.drawLine(cx - w * 0.28f, h * 0.35f, cx - w * 0.28f, h * 0.65f, strokePaint)
-                canvas.drawLine(cx + w * 0.28f, h * 0.35f, cx + w * 0.28f, h * 0.65f, strokePaint)
-                canvas.drawLine(cx - w * 0.38f, h * 0.44f, cx - w * 0.38f, h * 0.56f, strokePaint)
-                canvas.drawLine(cx + w * 0.38f, h * 0.44f, cx + w * 0.38f, h * 0.56f, strokePaint)
-            }
-            "wifi" -> {
-                canvas.drawCircle(cx, h * 0.76f, w * 0.06f, fillPaint)
-                canvas.drawArc(RectF(cx - w * 0.18f, h * 0.52f, cx + w * 0.18f, h * 0.88f), 220f, 100f, false, strokePaint)
-                canvas.drawArc(RectF(cx - w * 0.33f, h * 0.34f, cx + w * 0.33f, h * 1.00f), 220f, 100f, false, strokePaint)
-                canvas.drawArc(RectF(cx - w * 0.48f, h * 0.16f, cx + w * 0.48f, h * 1.12f), 220f, 100f, false, strokePaint)
-            }
-            "settings" -> {
-                canvas.drawCircle(cx, cy, w * 0.16f, strokePaint)
-                for (i in 0 until 8) {
-                    val angle = Math.toRadians((i * 45).toDouble())
-                    canvas.drawLine(
-                        (cx + Math.cos(angle) * w * 0.22f).toFloat(),
-                        (cy + Math.sin(angle) * h * 0.22f).toFloat(),
-                        (cx + Math.cos(angle) * w * 0.33f).toFloat(),
-                        (cy + Math.sin(angle) * h * 0.33f).toFloat(),
-                        strokePaint
-                    )
-                }
-            }
-        }
-    }
-}
+        '2' to arrayOf("01110", "10001", "00001", "00110", "01000", "1
